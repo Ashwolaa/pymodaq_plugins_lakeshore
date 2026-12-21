@@ -1,0 +1,194 @@
+"""The Lake Shore 340 temperature controller, as a Capabilities device.
+
+One class replaces the former actuator and 0D viewer pair: the temperatures and the heater output are
+measurements, the setpoint and the heater range are controls. Both sides used to share the serial port
+through a master/slave controller; PyMoDAQ now opens one device and every consumer goes through it.
+
+Needs PyMoDAQ with ``pymodaq.devices``.
+"""
+import numpy as np
+import serial
+from serial.tools.list_ports import comports
+
+from pymeasure.adapters import SerialAdapter
+from pymeasure.instruments import Instrument
+from pymeasure.instruments.generic_types import SCPIUnknownMixin
+from pymeasure.instruments.lakeshore.lakeshore_base import LakeShoreTemperatureChannel, \
+    LakeShoreHeaterChannel
+from pymeasure.instruments.validators import strict_discrete_set
+
+from pymodaq.devices import control, measurement
+from pymodaq_data.data import DataRaw
+
+INPUTS = ('A', 'B', 'C', 'D')
+CONTROL_INPUTS = ('A', 'B')  # the inputs CSET accepts for a control loop
+OUTPUT_UNITS = {'kelvin': 'K', 'celsius': 'degC', 'sensor': ''}  # choice -> units of its readings
+HEATER_RANGES = {'off': 0, '4 mW': 1, '40 mW': 2, '400 mW': 3, '4 W': 4, '40 W': 5}
+SETTLE_TIMEOUT_S = 600  # a temperature takes far longer to settle than PyMoDAQ's default allows
+
+
+# ── Driver ───────────────────────────────────────────────────────────────────
+
+
+class LakeShore340HeaterChannel(LakeShoreHeaterChannel):
+    """Heater channel for the LakeShore 340, overriding the range command.
+
+    The 340 uses a global RANGE command (no channel id) with values 0-5.
+    """
+    heater_range = Instrument.control(
+        'RANGE?',
+        'RANGE %i',
+        """String property controlling heater range (off, 1-5).""",
+        validator=strict_discrete_set,
+        values=HEATER_RANGES,
+        map_values=True,
+    )
+
+    output = Instrument.measurement(
+        'HTR?',
+        """Float property measuring the heater output, in percent.""",
+    )
+
+
+class LakeShore340Driver(SCPIUnknownMixin, Instrument):
+    """The pymeasure driver: four inputs (A, B, C, D) and the heater loop 1, over RS-232."""
+    input_A = Instrument.ChannelCreator(LakeShoreTemperatureChannel, 'A')
+    input_B = Instrument.ChannelCreator(LakeShoreTemperatureChannel, 'B')
+    input_C = Instrument.ChannelCreator(LakeShoreTemperatureChannel, 'C')
+    input_D = Instrument.ChannelCreator(LakeShoreTemperatureChannel, 'D')
+    output_1 = Instrument.ChannelCreator(LakeShore340HeaterChannel, 1)
+
+    def __init__(self, port, name="Lakeshore Model 340 Temperature Controller", **kwargs):
+        port = serial.Serial(port=port, baudrate=9600, dsrdtr=True, bytesize=serial.SEVENBITS,
+                             parity=serial.PARITY_ODD, stopbits=serial.STOPBITS_ONE, timeout=1)
+        adapter = SerialAdapter(port, write_termination='\r\n', read_termination='\r\n')
+        super().__init__(adapter, name, **kwargs)
+
+    @property
+    def loop_input(self) -> str:
+        """The input the control loop 1 regulates on."""
+        return self.ask('CSET? 1').strip().split(',')[0].strip()
+
+    @loop_input.setter
+    def loop_input(self, channel: str):
+        # CSET? answers <input>,<units>,<off/on>,<powerup enable>: only the input is changed
+        others = [field.strip() for field in self.ask('CSET? 1').strip().split(',')[1:]]
+        self.write(','.join(['CSET 1', channel, *others]))
+
+    def close(self):
+        self.adapter.close()
+
+
+# ── Device ───────────────────────────────────────────────────────────────────
+
+
+def _ports() -> list[str]:
+    """The serial ports of this computer, COM5 first when it is one of them."""
+    return sorted((port.device for port in comports()), key=lambda port: port != 'COM5')
+
+
+def _temperature(channel: str):
+    # no declared units: they follow the output_units setting, so each reading carries its own
+    return measurement(label=f'Temperature {channel}')
+
+
+class LakeShore340:
+    """The inputs A to D, read in the ``output_units`` setting, and the heater loop 1.
+
+    The setpoint settles on the temperature of the input the loop regulates on, ``control_input``.
+    """
+
+    _ports_found = _ports()
+
+    params = [
+        {'title': 'COM', 'name': 'com_port', 'type': 'list', 'limits': _ports_found,
+         'value': _ports_found[0] if _ports_found else '', 'connection': True},
+        {'title': 'Output units', 'name': 'output_units', 'type': 'list', 'limits': list(OUTPUT_UNITS),
+         'value': 'kelvin', 'tip': 'What the temperatures are read in; sensor is the raw signal (V or Ω)'},
+    ]
+
+    temperature_A = _temperature('A')
+    temperature_B = _temperature('B')
+    temperature_C = _temperature('C')
+    temperature_D = _temperature('D')
+
+    heater_output = measurement(units='%', label='Heater output', get='_read_heater_output')
+
+    setpoint = control(units='K', lo=0, epsilon=0.05, label='Setpoint', readback=True,
+                       settle_timeout=SETTLE_TIMEOUT_S, get='_read_setpoint', set='_write_setpoint',
+                       stop=lambda device: device._stop())
+    heater_range = control(values=list(HEATER_RANGES), label='Heater range',
+                           get='_read_heater_range', set='_write_heater_range')
+    control_input = control(values=list(CONTROL_INPUTS), label='Control input',
+                            get='_read_control_input', set='_write_control_input')
+
+    controller: LakeShore340Driver
+
+    def open(self, settings):
+        self._settings = settings
+        self.controller = LakeShore340Driver(settings['com_port'])
+        try:
+            if not self.controller.ask('*IDN?'):
+                raise ConnectionError(f"No answer from a LakeShore 340 on {settings['com_port']}")
+        except Exception:
+            self.controller.close()  # PyMoDAQ does not call close() when open() fails
+            raise
+        self._read_control_input()
+
+    def close(self):
+        self.controller.close()
+
+    def read(self, names=None, fresh=True):
+        readings = _Readings()
+        queried = {}  # the readback and its input's temperature are one query to the instrument
+        for name in names or []:
+            if name == 'setpoint_readback':  # always in kelvin, as the setpoint
+                key = (self._loop_input, 'kelvin')
+            else:
+                key = (name.rsplit('_', 1)[1], self._settings['output_units'])
+            if key not in queried:
+                queried[key] = getattr(getattr(self.controller, f'input_{key[0]}'), key[1])
+            data = np.array([queried[key]])
+            if name == 'setpoint_readback':
+                readings[name] = data
+            else:
+                readings[name] = DataRaw(name, data=[data], units=OUTPUT_UNITS[key[1]], labels=[name])
+        return readings
+
+    def _read_heater_output(self):
+        return np.array([self.controller.output_1.output])
+
+    def _read_setpoint(self):
+        return np.array([self.controller.output_1.setpoint])
+
+    def _write_setpoint(self, value):
+        self.controller.output_1.setpoint = float(value)
+
+    def _read_heater_range(self):
+        return np.array([self.controller.output_1.heater_range])
+
+    def _write_heater_range(self, value):
+        self.controller.output_1.heater_range = value
+
+    def _read_control_input(self):
+        # kept for the readback, so that settling costs one query per step; a change made on the front
+        # panel is seen at the next read of control_input
+        self._loop_input = self.controller.loop_input
+        return np.array([self._loop_input])
+
+    def _write_control_input(self, value):
+        self.controller.loop_input = value
+        self._loop_input = value
+
+    def _stop(self) -> float:
+        """Hold the present temperature: it becomes the setpoint."""
+        temperature = float(self.read(['setpoint_readback']).get_data_from_name('setpoint_readback')[0])
+        self._write_setpoint(temperature)
+        return temperature
+
+
+class _Readings(dict):
+    """What ``read()`` returns: the data of each requested quantity, looked up like a DataToExport."""
+
+    def get_data_from_name(self, name):
+        return self[name]

@@ -12,8 +12,8 @@ package-url = 'https://github.com/PyMoDAQ/pymodaq_plugins_lakeshore' #todo modif
 name = "pymodaq_plugins_lakeshore" #todo modify template by your plugin short name
 description = 'Actuator and viewer for lakeshore controller'
 dependencies = [
-    "pymodaq>=5.0.0",
-    "pymeasure",    
+    "pymodaq>=5.4.0.dev0",  # pymodaq.devices
+    "pymeasure",
 ]
 
 authors = [
@@ -55,6 +55,9 @@ requires = [
     "pymodaq_utils>=0.0.6",
 ]
 build-backend = "hatchling.build"
+
+[tool.pymodaq.devices]  # Capabilities devices, written as pymodaq.devices entry points by the build hook
+lakeshore340 = "pymodaq_plugins_lakeshore.devices.lakeshore340:LakeShore340"
 
 [tool.hatch.metadata.hooks.custom]
 

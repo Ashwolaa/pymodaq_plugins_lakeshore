@@ -1,0 +1,222 @@
+"""The LakeShore 340 device, run on a fake serial port that answers as the instrument does"""
+import importlib.util
+
+import pytest
+
+try:
+    available = importlib.util.find_spec('pymodaq.devices') is not None
+except ModuleNotFoundError:  # pymodaq is not installed
+    available = False
+if not available:
+    pytest.skip('The Capabilities devices need a PyMoDAQ with pymodaq.devices',
+                allow_module_level=True)
+
+import serial
+from qtpy import QtCore
+
+from pymodaq.control_modules.devices.capabilities import Capabilities, apply_write, check_device_class
+from pymodaq.control_modules.devices.data_device import scalar_of
+from pymodaq.control_modules.devices.device_thread import make_plugin_settings
+
+from pymodaq_plugins_lakeshore.devices import lakeshore340
+from pymodaq_plugins_lakeshore.devices.lakeshore340 import LakeShore340
+
+KELVIN = {'A': 10.0, 'B': 20.0, 'C': 30.0, 'D': 40.0}
+
+
+class FakeSerial(serial.SerialBase):
+    """Input A follows the setpoint at once, the other inputs stay where they are"""
+    identity = 'LSCI,MODEL340,0,0'
+    instances = []
+
+    def __init__(self, *args, **kwargs):
+        super().__init__()
+        self.kelvin = dict(KELVIN)
+        self.setpoint = 10.0
+        self.range = 0
+        self.cset = ['A', '1', '1', '0']
+        self.sent = []
+        self._answer = b''
+        self.is_open = True
+        FakeSerial.instances.append(self)
+
+    def open(self):
+        self.is_open = True
+
+    def close(self):
+        self.is_open = False
+
+    def flush(self):
+        pass
+
+    def reset_input_buffer(self):
+        self._answer = b''
+
+    @property
+    def in_waiting(self):
+        return len(self._answer)
+
+    def write(self, data):
+        command = data.decode().strip()
+        self.sent.append(command)
+        head, _, argument = command.partition(' ')
+        answer = None
+        if head == '*IDN?':
+            answer = self.identity
+        elif head == 'KRDG?':
+            answer = self.kelvin[argument]
+        elif head == 'CRDG?':
+            answer = self.kelvin[argument] - 273.15
+        elif head == 'SRDG?':
+            answer = self.kelvin[argument] / 100
+        elif head == 'HTR?':
+            answer = 12.5
+        elif head == 'SETP?':
+            answer = self.setpoint
+        elif head == 'SETP':
+            self.setpoint = self.kelvin['A'] = float(argument.split(',')[1])
+        elif head == 'CSET?':
+            answer = ','.join(self.cset)
+        elif head == 'CSET':
+            self.cset = argument.split(',')[1:]
+        elif head == 'RANGE?':
+            answer = self.range
+        elif head == 'RANGE':
+            self.range = int(argument)
+        if answer is not None:
+            self._answer = f'{answer}\r\n'.encode()
+        return len(data)
+
+    def read(self, size=1):
+        chunk, self._answer = self._answer[:size], self._answer[size:]
+        return chunk
+
+
+@pytest.fixture(autouse=True)
+def fake_serial(monkeypatch):
+    FakeSerial.instances = []
+    monkeypatch.setattr(lakeshore340.serial, 'Serial', FakeSerial)
+
+
+@pytest.fixture
+def device():
+    device = LakeShore340()
+    settings = make_plugin_settings(LakeShore340)
+    device.open(settings)
+    device.settings = settings
+    yield device
+    device.close()
+
+
+def write(device, name, value):
+    return apply_write(device, Capabilities.from_device(LakeShore340), name, value, device.settings)
+
+
+def read(device, name):
+    return scalar_of(device.read([name]).get_data_from_name(name))
+
+
+def test_declarations():
+    check_device_class(LakeShore340)
+    caps = Capabilities.from_device(LakeShore340)
+    assert {c.name for c in caps.controls} == {'setpoint', 'heater_range', 'control_input'}
+    assert caps.control('setpoint').readback == 'setpoint_readback'
+    assert set(caps.control('setpoint').actions) == {'stop'}
+
+
+def test_inputs(device):
+    assert [read(device, f'temperature_{channel}') for channel in 'ABCD'] == [10, 20, 30, 40]
+
+
+@pytest.mark.parametrize('choice, value, units', [('kelvin', 30, 'K'), ('celsius', -243.15, '°C'),
+                                                  ('sensor', 0.3, '')])
+def test_output_units(device, choice, value, units):
+    device.settings.child('output_units').setValue(choice)
+    data = device.read(['temperature_C']).get_data_from_name('temperature_C')
+    assert data.value() == pytest.approx(value)
+    assert data.units == units or (choice == 'celsius' and data.units == 'degC')
+    assert read(device, 'setpoint_readback') == 10  # stays in kelvin
+
+
+def test_the_readback_follows_the_control_input(device):
+    assert read(device, 'setpoint_readback') == 10
+    write(device, 'control_input', 'B')
+    assert FakeSerial.instances[0].cset == ['B', '1', '1', '0']  # the other loop parameters are kept
+    assert read(device, 'setpoint_readback') == 20
+
+
+def test_the_control_input_is_read_from_the_instrument(device):
+    FakeSerial.instances[0].cset[0] = 'D'  # changed on the front panel
+    assert device._read_control_input()[0] == 'D'
+    assert read(device, 'setpoint_readback') == 40
+
+
+def test_the_readback_and_its_temperature_are_one_query(device):
+    fake = FakeSerial.instances[0]
+    fake.sent.clear()
+    device.read(['temperature_A', 'setpoint_readback'])
+    assert fake.sent == ['KRDG? A']
+
+
+def test_writes(device):
+    fake = FakeSerial.instances[0]
+    write(device, 'setpoint', 55)
+    write(device, 'heater_range', '4 W')
+    assert fake.setpoint == 55
+    assert 'RANGE 4' in fake.sent
+    assert device._read_heater_range()[0] == '4 W'
+    assert device._read_setpoint()[0] == 55
+    assert device._read_heater_output()[0] == 12.5
+
+
+def test_stop(device):
+    fake = FakeSerial.instances[0]
+    write(device, 'control_input', 'C')
+    actions = Capabilities.from_device(LakeShore340).control('setpoint').actions
+    assert actions['stop'].callback(device) == 30
+    assert fake.setpoint == 30
+
+
+def test_the_setpoint_is_read_from_the_instrument(device):
+    FakeSerial.instances[0].setpoint = 42  # changed on the front panel
+    assert device._read_setpoint()[0] == 42
+
+
+def test_the_control_input_is_limited_to_A_and_B(device):
+    assert Capabilities.from_device(LakeShore340).control('control_input').values == ['A', 'B']
+
+
+def test_a_silent_instrument_does_not_open_and_frees_the_port(monkeypatch):
+    monkeypatch.setattr(FakeSerial, 'identity', '')
+    with pytest.raises(ConnectionError):
+        LakeShore340().open(make_plugin_settings(LakeShore340))
+    assert not FakeSerial.instances[0].is_open
+
+
+def test_through_the_device_thread(qtbot):
+    """As the Dashboard drives it: one device thread, a Controller, a settling write"""
+    from pymodaq.control_modules.devices.device_registry import DeviceKey, DeviceRegistry
+
+    registry = DeviceRegistry()
+    try:
+        controller = registry.attach(DeviceKey(hardware_class=LakeShore340, controller_id=0), LakeShore340)
+        QtCore.QMetaObject.invokeMethod(controller.thread, 'ini_hardware',  # on the device thread, as the GUI does
+                                        QtCore.Qt.ConnectionType.QueuedConnection)
+        qtbot.waitUntil(lambda: controller.connected, timeout=3000)
+        with qtbot.waitSignal(controller.settled, timeout=3000):
+            controller.setpoint = 77.0
+        with qtbot.waitSignal(controller.written, timeout=3000):
+            controller.heater_range = '40 mW'
+
+        readings = {}
+        names = ['temperature_A', 'temperature_B', 'heater_output', 'setpoint', 'heater_range']
+        with qtbot.waitSignal(controller.step_done, timeout=3000):
+            controller.read_step(names, lambda data, missing: readings.update(data))
+        assert readings.pop('heater_range')[0] == '40 mW'
+        assert {name: scalar_of(data) for name, data in readings.items()} == {
+            'temperature_A': 77, 'temperature_B': 20, 'heater_output': 12.5, 'setpoint': 77}
+
+        with qtbot.waitSignal(controller.action_done, timeout=3000):
+            controller.stop('setpoint')
+    finally:
+        registry.close_all()
