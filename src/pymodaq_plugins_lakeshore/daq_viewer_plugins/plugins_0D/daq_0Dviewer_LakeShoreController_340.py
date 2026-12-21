@@ -65,7 +65,7 @@ class DAQ_0DViewer_LakeShoreController_340(LakeShore340Mixin, DAQ_Viewer_base):
         initialized: bool
             False if initialization failed otherwise True
         """
-        self.ini_detector_init(slave_controller=controller)
+        self.ini_controller_init(slave_controller=controller)
 
         if self.is_master:
             self.controller = LakeShore340Wrapper(port=self.settings.child('com_port').value())
