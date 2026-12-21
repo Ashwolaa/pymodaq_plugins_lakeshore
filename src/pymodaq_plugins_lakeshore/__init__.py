@@ -9,11 +9,3 @@ try:
 except PackageNotFoundError:
     __version__ = '0.0.0dev'
 
-
-from serial.tools.list_ports import comports
-COM_ports = [comport.name for comport in comports()]
-if 'COM5' in COM_ports:  # offer COM5 first when the computer has it
-    COM_ports.insert(0, COM_ports.pop(COM_ports.index('COM5')))
-config["com_ports"] = COM_ports
-
-config.save()
