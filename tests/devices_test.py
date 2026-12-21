@@ -183,7 +183,7 @@ def test_writes(device):
     assert fake.setpoint == 55
     assert 'RANGE 4' in fake.sent
     assert device._read_heater_range()[0] == '4 W'
-    assert device._read_setpoint()[0] == 55
+    assert device._read_setpoint() == 55
     assert device._read_heater_output()[0] == 12.5
 
 
@@ -197,7 +197,7 @@ def test_stop(device):
 
 def test_the_setpoint_is_read_from_the_instrument(device):
     FakeSerial.instances[0].setpoint = 42  # changed on the front panel
-    assert device._read_setpoint()[0] == 42
+    assert device._read_setpoint() == 42
 
 
 def test_the_control_input_is_limited_to_A_and_B(device):

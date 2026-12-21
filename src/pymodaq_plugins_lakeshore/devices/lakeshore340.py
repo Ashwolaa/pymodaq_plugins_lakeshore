@@ -168,8 +168,9 @@ class LakeShore340:
     def _read_heater_output(self):
         return np.array([self.controller.output_1.output])
 
-    def _read_setpoint(self):
-        return np.array([self.controller.output_1.setpoint])
+    def _read_setpoint(self) -> float:
+        # a number, not an array: PyMoDAQ's value box ignores an array, and would show 0 at connection
+        return float(self.controller.output_1.setpoint)
 
     def _write_setpoint(self, value):
         self.controller.output_1.setpoint = float(value)
