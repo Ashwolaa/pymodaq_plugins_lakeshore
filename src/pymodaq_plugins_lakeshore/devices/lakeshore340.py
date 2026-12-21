@@ -231,3 +231,16 @@ class _Readings(dict):
 
     def get_data_from_name(self, name):
         return self[name]
+
+
+if __name__ == '__main__':  # open the device on its own, in PyMoDAQ's device window
+    from pymodaq_gui.utils.utils import mkQApp
+    from pymodaq.control_modules.devices.device_registry import DeviceKey
+    from pymodaq.control_modules.devices.gui.device_window import DeviceWindow
+    # the class as installed, not this script's own copy of it: the one the Dashboard knows
+    from pymodaq_plugins_lakeshore.devices.lakeshore340 import LakeShore340
+
+    app = mkQApp('LakeShore 340')
+    window = DeviceWindow(DeviceKey(hardware_class=LakeShore340, controller_id=0), LakeShore340)
+    window.show()
+    app.exec()
