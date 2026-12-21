@@ -47,6 +47,12 @@ Capabilities devices, declared in the ``[tool.pymodaq.devices]`` table of ``pypr
   * ``heater_range``: off, 4 mW, 40 mW, 400 mW, 4 W or 40 W
 
 
+The ``COM`` setting lists the favourite ports of the plugin's configuration file (``config_lakeshore.toml``)
+first and preselects the first one::
+
+    com_ports = ['/dev/lakeshore340']
+
+
 Installation instructions
 =========================
 

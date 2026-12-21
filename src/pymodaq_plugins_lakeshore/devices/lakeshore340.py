@@ -20,6 +20,8 @@ from pymeasure.instruments.validators import strict_discrete_set
 from pymodaq.devices import control, measurement
 from pymodaq_data.data import DataRaw
 
+from pymodaq_plugins_lakeshore import config
+
 INPUTS = ('A', 'B', 'C', 'D')
 CONTROL_INPUTS = ('A', 'B')  # the inputs CSET accepts for a control loop
 OUTPUT_UNITS = {'kelvin': 'K', 'celsius': 'degC', 'sensor': ''}  # choice -> units of its readings
@@ -83,8 +85,11 @@ class LakeShore340Driver(SCPIUnknownMixin, Instrument):
 
 
 def _ports() -> list[str]:
-    """The serial ports of this computer, COM5 first when it is one of them."""
-    return sorted((port.device for port in comports()), key=lambda port: port != 'COM5')
+    """The favourite ports of the configuration (``com_ports``), then the other ports of this computer.
+
+    A favourite is listed even if it is not detected, such as a udev link like /dev/lakeshore340.
+    """
+    return list(dict.fromkeys([*config['com_ports'], *(port.device for port in comports())]))
 
 
 def _temperature(channel: str):

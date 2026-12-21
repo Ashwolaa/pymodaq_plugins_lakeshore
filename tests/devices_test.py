@@ -116,6 +116,14 @@ def read(device, name):
     return scalar_of(device.read([name]).get_data_from_name(name))
 
 
+def test_the_favourite_ports_come_first(monkeypatch):
+    from types import SimpleNamespace
+    monkeypatch.setattr(lakeshore340, 'config', {'com_ports': ['/dev/lakeshore340', 'COM5']})
+    monkeypatch.setattr(lakeshore340, 'comports',
+                        lambda: [SimpleNamespace(device='COM1'), SimpleNamespace(device='COM5')])
+    assert lakeshore340._ports() == ['/dev/lakeshore340', 'COM5', 'COM1']
+
+
 def test_declarations():
     check_device_class(LakeShore340)
     caps = Capabilities.from_device(LakeShore340)
