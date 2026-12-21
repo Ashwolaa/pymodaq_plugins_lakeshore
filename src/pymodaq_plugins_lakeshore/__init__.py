@@ -12,8 +12,8 @@ except PackageNotFoundError:
 
 from serial.tools.list_ports import comports
 COM_ports = [comport.name for comport in comports()]
-ind = COM_ports.index('COM5')  # Ensure COM5 is in the list of available ports
-COM_ports.insert(0, COM_ports.pop(ind))  # Move COM5 to the front of the list
+if 'COM5' in COM_ports:  # offer COM5 first when the computer has it
+    COM_ports.insert(0, COM_ports.pop(COM_ports.index('COM5')))
 config["com_ports"] = COM_ports
 
 config.save()
