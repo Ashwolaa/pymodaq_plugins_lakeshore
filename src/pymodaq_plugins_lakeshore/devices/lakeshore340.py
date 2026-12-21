@@ -6,6 +6,8 @@ through a master/slave controller; PyMoDAQ now opens one device and every consum
 
 Needs PyMoDAQ with ``pymodaq.devices``.
 """
+import time
+
 import numpy as np
 import serial
 from serial.tools.list_ports import comports
@@ -25,6 +27,7 @@ from pymodaq_plugins_lakeshore import config
 INPUTS = ('A', 'B', 'C', 'D')
 CONTROL_INPUTS = ('A', 'B')  # the inputs CSET accepts for a control loop
 OUTPUT_UNITS = {'kelvin': 'K', 'celsius': 'degC', 'sensor': ''}  # choice -> units of its readings
+COMMAND_GAP_S = 0.05  # the manual advises 50 ms between commands, or the instrument is overloaded
 HEATER_RANGES = {'off': 0, '4 mW': 1, '40 mW': 2, '400 mW': 3, '4 W': 4, '40 W': 5}
 SETTLE_TIMEOUT_S = 600  # a temperature takes far longer to settle than PyMoDAQ's default allows
 
@@ -52,6 +55,30 @@ class LakeShore340HeaterChannel(LakeShoreHeaterChannel):
     )
 
 
+class PacedSerialAdapter(SerialAdapter):
+    """A serial adapter leaving the instrument ``COMMAND_GAP_S`` between two commands."""
+    _last_traffic = 0.0
+
+    def write(self, command):
+        time.sleep(max(0.0, self._last_traffic + COMMAND_GAP_S - time.monotonic()))
+        self.connection.reset_input_buffer()  # a late reply must not answer this command
+        super().write(command)
+        self.connection.flush()
+        self._last_traffic = time.monotonic()
+
+    def read(self, **kwargs):
+        reply = super().read(**kwargs)
+        self._last_traffic = time.monotonic()
+        return reply
+
+
+def _number(value, what: str) -> float:
+    """*value* as the number the instrument was asked for; an unanswered query gives an empty string."""
+    if isinstance(value, str):
+        raise ConnectionError(f'The LakeShore 340 did not answer with {what}: {value!r}')
+    return float(value)
+
+
 class LakeShore340Driver(SCPIUnknownMixin, Instrument):
     """The pymeasure driver: four inputs (A, B, C, D) and the heater loop 1, over RS-232."""
     input_A = Instrument.ChannelCreator(LakeShoreTemperatureChannel, 'A')
@@ -63,7 +90,7 @@ class LakeShore340Driver(SCPIUnknownMixin, Instrument):
     def __init__(self, port, name="Lakeshore Model 340 Temperature Controller", **kwargs):
         port = serial.Serial(port=port, baudrate=9600, dsrdtr=True, bytesize=serial.SEVENBITS,
                              parity=serial.PARITY_ODD, stopbits=serial.STOPBITS_ONE, timeout=1)
-        adapter = SerialAdapter(port, write_termination='\r\n', read_termination='\r\n')
+        adapter = PacedSerialAdapter(port, write_termination='\r\n', read_termination='\r\n')
         super().__init__(adapter, name, **kwargs)
 
     @property
@@ -151,7 +178,8 @@ class LakeShore340:
 
         def query(channel: str, unit: str):
             if (channel, unit) not in queried:
-                queried[channel, unit] = getattr(getattr(self.controller, f'input_{channel}'), unit)
+                value = getattr(getattr(self.controller, f'input_{channel}'), unit)
+                queried[channel, unit] = _number(value, f'the {unit} reading of input {channel}')
             return np.array([queried[channel, unit]])
 
         for name in names or []:
@@ -166,11 +194,11 @@ class LakeShore340:
         return readings
 
     def _read_heater_output(self):
-        return np.array([self.controller.output_1.output])
+        return np.array([_number(self.controller.output_1.output, 'the heater output')])
 
     def _read_setpoint(self) -> float:
         # a number, not an array: PyMoDAQ's value box ignores an array, and would show 0 at connection
-        return float(self.controller.output_1.setpoint)
+        return _number(self.controller.output_1.setpoint, 'the setpoint')
 
     def _write_setpoint(self, value):
         self.controller.output_1.setpoint = float(value)

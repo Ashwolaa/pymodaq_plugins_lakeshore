@@ -1,6 +1,8 @@
 """The LakeShore 340 device, run on a fake serial port that answers as the instrument does"""
 import importlib.util
+import time
 
+import numpy as np
 import pytest
 
 try:
@@ -36,6 +38,7 @@ class FakeSerial(serial.SerialBase):
         self.range = 0
         self.cset = ['A', '1', '1', '0']
         self.sent = []
+        self.times = []
         self._answer = b''
         self.is_open = True
         FakeSerial.instances.append(self)
@@ -59,6 +62,7 @@ class FakeSerial(serial.SerialBase):
     def write(self, data):
         command = data.decode().strip()
         self.sent.append(command)
+        self.times.append(time.monotonic())
         head, _, argument = command.partition(' ')
         answer = None
         if head == '*IDN?':
@@ -154,6 +158,20 @@ def test_all_temperatures_in_one_reading(device):
     assert [array[0] for array in data.data] == [10, 20, 30, 40]
     assert data.units == 'K'
     assert fake.sent == ['KRDG? A', 'KRDG? B', 'KRDG? C', 'KRDG? D']
+
+
+def test_commands_are_spaced(device):
+    fake = FakeSerial.instances[0]
+    device.read(['temperatures'])
+    write(device, 'setpoint', 50)
+    device.read(['setpoint_readback'])
+    assert min(np.diff(fake.times)) >= lakeshore340.COMMAND_GAP_S
+
+
+def test_an_unanswered_query_is_an_error_not_a_value(device):
+    FakeSerial.instances[0].kelvin['A'] = ''
+    with pytest.raises(ConnectionError, match='did not answer'):
+        device.read(['setpoint_readback'])
 
 
 def test_the_readback_follows_the_control_input(device):
