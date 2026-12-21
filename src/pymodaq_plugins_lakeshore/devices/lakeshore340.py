@@ -29,6 +29,7 @@ CONTROL_INPUTS = ('A', 'B')  # the inputs CSET accepts for a control loop
 OUTPUT_UNITS = {'kelvin': 'K', 'celsius': 'degC', 'sensor': ''}  # choice -> units of its readings
 COMMAND_GAP_S = 0.05  # the manual advises 50 ms between commands, or the instrument is overloaded
 HEATER_RANGES = {'off': 0, '4 mW': 1, '40 mW': 2, '400 mW': 3, '4 W': 4, '40 W': 5}
+TEMPERATURE_LAYOUTS = ('combined', 'separate')  # one quantity for all the inputs, or one each
 SETTLE_TIMEOUT_S = 600  # a temperature takes far longer to settle than PyMoDAQ's default allows
 
 
@@ -119,6 +120,14 @@ def _ports() -> list[str]:
     return list(dict.fromkeys([*config['com_ports'], *(port.device for port in comports())]))
 
 
+def _temperature_layout() -> str:
+    """The configuration's ``temperature_layout``, read when the device class is declared."""
+    layout = config['temperature_layout']
+    if layout not in TEMPERATURE_LAYOUTS:
+        raise ValueError(f'temperature_layout must be one of {TEMPERATURE_LAYOUTS}, not {layout!r}')
+    return layout
+
+
 def _temperature(channel: str):
     # no declared units: they follow the output_units setting, so each reading carries its own
     return measurement(label=f'Temperature {channel}')
@@ -137,14 +146,20 @@ class LakeShore340:
          'value': _ports_found[0] if _ports_found else '', 'connection': True},
         {'title': 'Output units', 'name': 'output_units', 'type': 'list', 'limits': list(OUTPUT_UNITS),
          'value': 'kelvin', 'tip': 'What the temperatures are read in; sensor is the raw signal (V or Ω)'},
+        {'title': 'Inputs in temperatures', 'name': 'plotted', 'type': 'group', 'children': [
+            {'title': f'Input {channel}', 'name': f'input_{channel}', 'type': 'bool', 'value': True}
+            for channel in INPUTS]},
     ]
 
-    # all four on one graph; like each of them, in the unit of the output_units setting
-    temperatures = measurement(label='Temperatures')
-    temperature_A = _temperature('A')
-    temperature_B = _temperature('B')
-    temperature_C = _temperature('C')
-    temperature_D = _temperature('D')
+    # Which of these are declared follows the configuration's temperature_layout, so a change needs a
+    # restart: PyMoDAQ builds its rows from the class, before the device opens
+    if _temperature_layout() == 'combined':
+        temperatures = measurement(label='Temperatures')  # the ticked inputs, on one graph
+    else:
+        temperature_A = _temperature('A')
+        temperature_B = _temperature('B')
+        temperature_C = _temperature('C')
+        temperature_D = _temperature('D')
 
     heater_output = measurement(units='%', label='Heater output', get='_read_heater_output')
 
@@ -187,7 +202,12 @@ class LakeShore340:
                 readings[name] = query(self._loop_input, 'kelvin')
                 continue
             unit = self._settings['output_units']
-            channels = INPUTS if name == 'temperatures' else (name.rsplit('_', 1)[1],)
+            if name == 'temperatures':
+                channels = [channel for channel in INPUTS if self._settings['plotted', f'input_{channel}']]
+                if not channels:
+                    raise ValueError('No input is ticked in the "Inputs in temperatures" settings')
+            else:
+                channels = (name.rsplit('_', 1)[1],)
             readings[name] = DataRaw(name, data=[query(channel, unit) for channel in channels],
                                      units=OUTPUT_UNITS[unit],
                                      labels=[f'input_{channel}' for channel in channels])

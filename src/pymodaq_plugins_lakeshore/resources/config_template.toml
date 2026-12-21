@@ -1,3 +1,6 @@
 title = 'this is the configuration file of the plugin XXX'
 # your favourite serial ports, listed first in the device's COM setting; the first one is preselected
 com_ports = ['/dev/lakeshore340']
+# 'combined': one temperatures quantity for all the inputs, on one graph; 'separate': one quantity per input.
+# Read when the device is loaded: restart PyMoDAQ after changing it
+temperature_layout = 'combined'

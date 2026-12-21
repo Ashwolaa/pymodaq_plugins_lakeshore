@@ -174,6 +174,35 @@ def test_an_unanswered_query_is_an_error_not_a_value(device):
         device.read(['setpoint_readback'])
 
 
+def test_only_the_ticked_inputs_are_read(device):
+    fake = FakeSerial.instances[0]
+    for channel in 'BD':
+        device.settings.child('plotted', f'input_{channel}').setValue(False)
+    fake.sent.clear()
+    data = device.read(['temperatures']).get_data_from_name('temperatures')
+    assert data.labels == ['input_A', 'input_C']
+    assert fake.sent == ['KRDG? A', 'KRDG? C']
+    for channel in 'AC':
+        device.settings.child('plotted', f'input_{channel}').setValue(False)
+    with pytest.raises(ValueError, match='No input is ticked'):
+        device.read(['temperatures'])
+
+
+@pytest.mark.parametrize('layout, expected', [
+    ('combined', {'temperatures'}),
+    ('separate', {f'temperature_{channel}' for channel in 'ABCD'})])
+def test_temperature_layout(monkeypatch, layout, expected):
+    import pymodaq_plugins_lakeshore as package
+    monkeypatch.setattr(package, 'config', {'com_ports': [], 'temperature_layout': layout})
+    try:
+        module = importlib.reload(lakeshore340)
+        names = {q.name for q in Capabilities.from_device(module.LakeShore340).measurements}
+        assert {name for name in names if name.startswith('temperature')} == expected
+    finally:
+        monkeypatch.undo()
+        importlib.reload(lakeshore340)
+
+
 def test_the_readback_follows_the_control_input(device):
     assert read(device, 'setpoint_readback') == 10
     write(device, 'control_input', 'B')
@@ -245,12 +274,12 @@ def test_through_the_device_thread(qtbot):
             controller.heater_range = '40 mW'
 
         readings = {}
-        names = ['temperature_A', 'temperature_B', 'heater_output', 'setpoint', 'heater_range']
+        names = ['temperatures', 'heater_output', 'setpoint', 'heater_range']
         with qtbot.waitSignal(controller.step_done, timeout=3000):
             controller.read_step(names, lambda data, missing: readings.update(data))
         assert readings.pop('heater_range')[0] == '40 mW'
         assert {name: scalar_of(data) for name, data in readings.items()} == {
-            'temperature_A': 77, 'temperature_B': 20, 'heater_output': 12.5, 'setpoint': 77}
+            'temperatures': 77, 'heater_output': 12.5, 'setpoint': 77}
 
         with qtbot.waitSignal(controller.action_done, timeout=3000):
             controller.stop('setpoint')
