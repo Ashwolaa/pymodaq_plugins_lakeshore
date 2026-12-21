@@ -5,7 +5,7 @@ import pytest
 
 try:
     available = importlib.util.find_spec('pymodaq.devices') is not None
-except ModuleNotFoundError:  # pymodaq is not installed
+except (ModuleNotFoundError, SystemExit):  # pymodaq is missing, or exits for lack of a Qt backend
     available = False
 if not available:
     pytest.skip('The Capabilities devices need a PyMoDAQ with pymodaq.devices',
