@@ -37,6 +37,7 @@ Capabilities devices, declared in the ``[tool.pymodaq.devices]`` table of ``pypr
 
 * **lakeshore340** (``LakeShore340``) LakeShore 340 temperature controller:
 
+  * ``temperatures``: the four inputs together, to show them on one graph
   * ``temperature_A`` to ``temperature_D``: the four inputs, read in the unit of the ``Output units``
     setting: kelvin, celsius or sensor (the raw signal, V or Ω)
   * ``heater_output``: heater output of loop 1, in percent

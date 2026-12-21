@@ -146,6 +146,16 @@ def test_output_units(device, choice, value, units):
     assert read(device, 'setpoint_readback') == 10  # stays in kelvin
 
 
+def test_all_temperatures_in_one_reading(device):
+    fake = FakeSerial.instances[0]
+    fake.sent.clear()
+    data = device.read(['temperatures', 'temperature_B']).get_data_from_name('temperatures')
+    assert data.labels == ['input_A', 'input_B', 'input_C', 'input_D']
+    assert [array[0] for array in data.data] == [10, 20, 30, 40]
+    assert data.units == 'K'
+    assert fake.sent == ['KRDG? A', 'KRDG? B', 'KRDG? C', 'KRDG? D']
+
+
 def test_the_readback_follows_the_control_input(device):
     assert read(device, 'setpoint_readback') == 10
     write(device, 'control_input', 'B')

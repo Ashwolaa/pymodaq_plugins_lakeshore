@@ -112,6 +112,8 @@ class LakeShore340:
          'value': 'kelvin', 'tip': 'What the temperatures are read in; sensor is the raw signal (V or Ω)'},
     ]
 
+    # all four on one graph; like each of them, in the unit of the output_units setting
+    temperatures = measurement(label='Temperatures')
     temperature_A = _temperature('A')
     temperature_B = _temperature('B')
     temperature_C = _temperature('C')
@@ -145,19 +147,22 @@ class LakeShore340:
 
     def read(self, names=None, fresh=True):
         readings = _Readings()
-        queried = {}  # the readback and its input's temperature are one query to the instrument
+        queried = {}  # quantities asking for the same value share one query to the instrument
+
+        def query(channel: str, unit: str):
+            if (channel, unit) not in queried:
+                queried[channel, unit] = getattr(getattr(self.controller, f'input_{channel}'), unit)
+            return np.array([queried[channel, unit]])
+
         for name in names or []:
             if name == 'setpoint_readback':  # always in kelvin, as the setpoint
-                key = (self._loop_input, 'kelvin')
-            else:
-                key = (name.rsplit('_', 1)[1], self._settings['output_units'])
-            if key not in queried:
-                queried[key] = getattr(getattr(self.controller, f'input_{key[0]}'), key[1])
-            data = np.array([queried[key]])
-            if name == 'setpoint_readback':
-                readings[name] = data
-            else:
-                readings[name] = DataRaw(name, data=[data], units=OUTPUT_UNITS[key[1]], labels=[name])
+                readings[name] = query(self._loop_input, 'kelvin')
+                continue
+            unit = self._settings['output_units']
+            channels = INPUTS if name == 'temperatures' else (name.rsplit('_', 1)[1],)
+            readings[name] = DataRaw(name, data=[query(channel, unit) for channel in channels],
+                                     units=OUTPUT_UNITS[unit],
+                                     labels=[f'input_{channel}' for channel in channels])
         return readings
 
     def _read_heater_output(self):
