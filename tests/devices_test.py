@@ -29,6 +29,7 @@ KELVIN = {'A': 10.0, 'B': 20.0, 'C': 30.0, 'D': 40.0}
 class FakeSerial(serial.SerialBase):
     """Input A follows the setpoint at once, the other inputs stay where they are"""
     identity = 'LSCI,MODEL340,0,0'
+    cset_input = 'A'
     instances = []
 
     def __init__(self, *args, **kwargs):
@@ -36,7 +37,7 @@ class FakeSerial(serial.SerialBase):
         self.kelvin = dict(KELVIN)
         self.setpoint = 10.0
         self.range = 0
-        self.cset = ['A', '1', '1', '0']
+        self.cset = [self.cset_input, '1', '1', '0']
         self.sent = []
         self.times = []
         self._answer = b''
@@ -210,10 +211,24 @@ def test_the_readback_follows_the_control_input(device):
     assert read(device, 'setpoint_readback') == 20
 
 
-def test_the_control_input_is_read_from_the_instrument(device):
-    FakeSerial.instances[0].cset[0] = 'D'  # changed on the front panel
-    assert device._read_control_input()[0] == 'D'
-    assert read(device, 'setpoint_readback') == 40
+def test_the_control_input_is_read_from_the_instrument_at_connection(monkeypatch):
+    monkeypatch.setattr(FakeSerial, 'cset_input', 'D')
+    settings = make_plugin_settings(LakeShore340)
+    device = LakeShore340()
+    device.open(settings)
+    try:
+        assert settings['control_input'] == 'D'
+        assert not [sent for sent in FakeSerial.instances[0].sent if sent.startswith('CSET ')]  # not written back
+        device.settings = settings
+        assert read(device, 'setpoint_readback') == 40
+    finally:
+        device.close()
+
+
+def test_the_control_input_is_a_setting(device):
+    assert device.settings['control_input'] == 'A'
+    write(device, 'control_input', 'B')
+    assert device.settings['control_input'] == 'B'
 
 
 def test_the_readback_and_its_temperature_are_one_query(device):
@@ -236,10 +251,10 @@ def test_writes(device):
 
 def test_stop(device):
     fake = FakeSerial.instances[0]
-    write(device, 'control_input', 'C')
+    write(device, 'control_input', 'B')
     actions = Capabilities.from_device(LakeShore340).control('setpoint').actions
-    assert actions['stop'].callback(device) == 30
-    assert fake.setpoint == 30
+    assert actions['stop'].callback(device) == 20
+    assert fake.setpoint == 20
 
 
 def test_the_setpoint_is_read_from_the_instrument(device):
@@ -249,6 +264,8 @@ def test_the_setpoint_is_read_from_the_instrument(device):
 
 def test_the_control_input_is_limited_to_A_and_B(device):
     assert Capabilities.from_device(LakeShore340).control('control_input').values == ['A', 'B']
+    with pytest.raises(ValueError):
+        write(device, 'control_input', 'C')
 
 
 def test_a_silent_instrument_does_not_open_and_frees_the_port(monkeypatch):

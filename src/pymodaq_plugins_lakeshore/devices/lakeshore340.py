@@ -146,6 +146,8 @@ class LakeShore340:
          'value': _ports_found[0] if _ports_found else '', 'connection': True},
         {'title': 'Output units', 'name': 'output_units', 'type': 'list', 'limits': list(OUTPUT_UNITS),
          'value': 'kelvin', 'tip': 'What the temperatures are read in; sensor is the raw signal (V or Ω)'},
+        {'title': 'Control input', 'name': 'control_input', 'type': 'list', 'limits': list(CONTROL_INPUTS),
+         'value': CONTROL_INPUTS[0], 'tip': 'The input loop 1 regulates on; read from the instrument at connection'},
         {'title': 'Inputs in temperatures', 'name': 'plotted', 'type': 'group', 'children': [
             {'title': f'Input {channel}', 'name': f'input_{channel}', 'type': 'bool', 'value': True}
             for channel in INPUTS]},
@@ -168,8 +170,7 @@ class LakeShore340:
                        stop=lambda device: device._stop())
     heater_range = control(values=list(HEATER_RANGES), label='Heater range',
                            get='_read_heater_range', set='_write_heater_range')
-    control_input = control(values=list(CONTROL_INPUTS), label='Control input',
-                            get='_read_control_input', set='_write_control_input')
+    control_input = control(setting='control_input', label='Control input')
 
     controller: LakeShore340Driver
 
@@ -182,7 +183,12 @@ class LakeShore340:
         except Exception:
             self.controller.close()  # PyMoDAQ does not call close() when open() fails
             raise
-        self._read_control_input()
+        # the instrument's own choice: set here, so that commit_settings does not write it back
+        settings.child('control_input').setValue(self.controller.loop_input)
+
+    def commit_settings(self, param):
+        if param.name() == 'control_input':
+            self.controller.loop_input = param.value()
 
     def close(self):
         self.controller.close()
@@ -199,7 +205,7 @@ class LakeShore340:
 
         for name in names or []:
             if name == 'setpoint_readback':  # always in kelvin, as the setpoint
-                readings[name] = query(self._loop_input, 'kelvin')
+                readings[name] = query(self._settings['control_input'], 'kelvin')
                 continue
             unit = self._settings['output_units']
             if name == 'temperatures':
@@ -228,16 +234,6 @@ class LakeShore340:
 
     def _write_heater_range(self, value):
         self.controller.output_1.heater_range = value
-
-    def _read_control_input(self):
-        # kept for the readback, so that settling costs one query per step; a change made on the front
-        # panel is seen at the next read of control_input
-        self._loop_input = self.controller.loop_input
-        return np.array([self._loop_input])
-
-    def _write_control_input(self, value):
-        self.controller.loop_input = value
-        self._loop_input = value
 
     def _stop(self) -> float:
         """Hold the present temperature: it becomes the setpoint."""

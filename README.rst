@@ -45,7 +45,8 @@ Capabilities devices, declared in the ``[tool.pymodaq.devices]`` table of ``pypr
   * ``setpoint``: setpoint of loop 1, in kelvin, settling on the temperature of ``control_input``, with
     *Stop* (hold the present temperature). The loop must be
     configured in kelvin on the instrument
-  * ``control_input``: the input loop 1 regulates on (A or B), read from and written to the instrument
+  * ``control_input``: the input loop 1 regulates on (A or B). Also the ``Control input`` setting, read from
+    the instrument at connection and written to it when changed
   * ``heater_range``: off, 4 mW, 40 mW, 400 mW, 4 W or 40 W
 
 
