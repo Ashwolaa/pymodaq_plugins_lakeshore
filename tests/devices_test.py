@@ -118,7 +118,7 @@ def write(device, name, value):
 
 
 def read(device, name):
-    return scalar_of(device.read([name]).get_data_from_name(name))
+    return scalar_of(device.read([name])[name])
 
 
 def test_the_favourite_ports_come_first(monkeypatch):
@@ -145,7 +145,7 @@ def test_inputs(device):
                                                   ('sensor', 0.3, '')])
 def test_output_units(device, choice, value, units):
     device.settings.child('output_units').setValue(choice)
-    data = device.read(['temperature_C']).get_data_from_name('temperature_C')
+    data = device.read(['temperature_C'])['temperature_C']
     assert data.value() == pytest.approx(value)
     assert data.units == units or (choice == 'celsius' and data.units == 'degC')
     assert read(device, 'setpoint_readback') == 10  # stays in kelvin
@@ -154,7 +154,7 @@ def test_output_units(device, choice, value, units):
 def test_all_temperatures_in_one_reading(device):
     fake = FakeSerial.instances[0]
     fake.sent.clear()
-    data = device.read(['temperatures', 'temperature_B']).get_data_from_name('temperatures')
+    data = device.read(['temperatures', 'temperature_B'])['temperatures']
     assert data.labels == ['input_A', 'input_B', 'input_C', 'input_D']
     assert [array[0] for array in data.data] == [10, 20, 30, 40]
     assert data.units == 'K'
@@ -180,7 +180,7 @@ def test_only_the_ticked_inputs_are_read(device):
     for channel in 'BD':
         device.settings.child('plotted', f'input_{channel}').setValue(False)
     fake.sent.clear()
-    data = device.read(['temperatures']).get_data_from_name('temperatures')
+    data = device.read(['temperatures'])['temperatures']
     assert data.labels == ['input_A', 'input_C']
     assert fake.sent == ['KRDG? A', 'KRDG? C']
     for channel in 'AC':

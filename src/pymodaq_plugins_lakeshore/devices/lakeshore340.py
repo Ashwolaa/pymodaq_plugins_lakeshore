@@ -157,7 +157,7 @@ class LakeShore340:
     # Which of these are declared follows the configuration's temperature_layout, so a change needs a
     # restart: PyMoDAQ builds its rows from the class, before the device opens
     if _temperature_layout() == 'combined':
-        temperatures = measurement(label='Temperatures')  # the ticked inputs, on one graph
+        temperatures = measurement()  # the ticked inputs, on one graph
     else:
         temperature_A = _temperature('A')
         temperature_B = _temperature('B')
@@ -166,11 +166,11 @@ class LakeShore340:
 
     controller = instrument(LakeShore340Driver)  # assigned in open()
 
-    heater_output = measurement(controller.output_1.output, units='%', label='Heater output')
-    setpoint = control(controller.output_1.setpoint, units='K', lo=0, epsilon=0.05, label='Setpoint',
-                       readback=True, settle_timeout=SETTLE_TIMEOUT_S, stop='_stop')
-    heater_range = control(controller.output_1.heater_range, label='Heater range')  # values: HEATER_RANGES
-    control_input = control(setting='control_input', label='Control input')
+    heater_output = measurement(controller.output_1.output, units='%')
+    setpoint = control(controller.output_1.setpoint, units='K', lo=0, epsilon=0.05, readback=True,
+                       settle_timeout=SETTLE_TIMEOUT_S, stop='_stop')
+    heater_range = control(controller.output_1.heater_range)  # values: HEATER_RANGES
+    control_input = control(setting='control_input')
 
     def open(self, settings):
         self._settings = settings
@@ -191,8 +191,8 @@ class LakeShore340:
     def close(self):
         self.controller.close()
 
-    def read(self, names=None, fresh=True):
-        readings = _Readings()
+    def read(self, names):
+        readings = {}
         queried = {}  # quantities asking for the same value share one query to the instrument
 
         def query(channel: str, unit: str):
@@ -201,7 +201,7 @@ class LakeShore340:
                 queried[channel, unit] = _number(value, f'the {unit} reading of input {channel}')
             return np.array([queried[channel, unit]])
 
-        for name in names or []:
+        for name in names:
             if name == 'setpoint_readback':  # always in kelvin, as the setpoint
                 readings[name] = query(self._settings['control_input'], 'kelvin')
                 continue
@@ -219,16 +219,9 @@ class LakeShore340:
 
     def _stop(self) -> float:
         """Hold the present temperature: it becomes the setpoint."""
-        temperature = float(self.read(['setpoint_readback']).get_data_from_name('setpoint_readback')[0])
+        temperature = float(self.read(['setpoint_readback'])['setpoint_readback'][0])
         self.controller.output_1.setpoint = temperature
         return temperature
-
-
-class _Readings(dict):
-    """What ``read()`` returns: the data of each requested quantity, looked up like a DataToExport."""
-
-    def get_data_from_name(self, name):
-        return self[name]
 
 
 if __name__ == '__main__':  # open the device on its own, in PyMoDAQ's device window
