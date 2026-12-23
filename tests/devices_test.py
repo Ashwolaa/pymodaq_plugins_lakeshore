@@ -238,15 +238,33 @@ def test_the_readback_and_its_temperature_are_one_query(device):
     assert fake.sent == ['KRDG? A']
 
 
+def get(device, name):
+    caps = Capabilities.from_device(LakeShore340)
+    return next(q for q in caps.measurements + caps.controls if q.name == name).get(device)
+
+
 def test_writes(device):
     fake = FakeSerial.instances[0]
     write(device, 'setpoint', 55)
     write(device, 'heater_range', '4 W')
     assert fake.setpoint == 55
     assert 'RANGE 4' in fake.sent
-    assert device._read_heater_range()[0] == '4 W'
-    assert device._read_setpoint() == 55
-    assert device._read_heater_output()[0] == 12.5
+    assert get(device, 'heater_range') == '4 W'
+    assert get(device, 'setpoint') == 55
+    assert get(device, 'heater_output') == 12.5
+
+
+def test_the_heater_loop_is_declared_by_the_driver():
+    caps = Capabilities.from_device(LakeShore340)
+    assert caps.control('heater_range').values == list(lakeshore340.HEATER_RANGES)
+    assert 'setpoint' in caps.control('setpoint').docs
+    assert (caps.control('setpoint').lo, caps.control('setpoint').units) == (0, 'K')
+
+
+def test_an_unanswered_setpoint_query_is_an_error_not_a_value(device):
+    FakeSerial.instances[0].setpoint = ''
+    with pytest.raises(ValueError, match='not a number'):
+        get(device, 'setpoint')
 
 
 def test_stop(device):
@@ -259,7 +277,7 @@ def test_stop(device):
 
 def test_the_setpoint_is_read_from_the_instrument(device):
     FakeSerial.instances[0].setpoint = 42  # changed on the front panel
-    assert device._read_setpoint() == 42
+    assert get(device, 'setpoint') == 42
 
 
 def test_the_control_input_is_limited_to_A_and_B(device):
@@ -294,7 +312,7 @@ def test_through_the_device_thread(qtbot):
         names = ['temperatures', 'heater_output', 'setpoint', 'heater_range']
         with qtbot.waitSignal(controller.step_done, timeout=3000):
             controller.read_step(names, lambda data, missing: readings.update(data))
-        assert readings.pop('heater_range')[0] == '40 mW'
+        assert readings.pop('heater_range') == '40 mW'  # a plain string, as the selector shows it
         assert {name: scalar_of(data) for name, data in readings.items()} == {
             'temperatures': 77, 'heater_output': 12.5, 'setpoint': 77}
 

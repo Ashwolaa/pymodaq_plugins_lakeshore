@@ -4,7 +4,8 @@ One class replaces the former actuator and 0D viewer pair: the temperatures and 
 measurements, the setpoint and the heater range are controls. Both sides used to share the serial port
 through a master/slave controller; PyMoDAQ now opens one device and every consumer goes through it.
 
-Needs PyMoDAQ with ``pymodaq.devices``.
+Needs PyMoDAQ with ``pymodaq.devices.instrument``: the heater loop's quantities are its pymeasure properties,
+named by their path (``controller.output_1.setpoint``), which also gives their values and docs.
 """
 import time
 
@@ -19,7 +20,7 @@ from pymeasure.instruments.lakeshore.lakeshore_base import LakeShoreTemperatureC
     LakeShoreHeaterChannel
 from pymeasure.instruments.validators import strict_discrete_set
 
-from pymodaq.devices import control, measurement
+from pymodaq.devices import control, instrument, measurement
 from pymodaq_data.data import DataRaw
 
 from pymodaq_plugins_lakeshore import config
@@ -163,16 +164,13 @@ class LakeShore340:
         temperature_C = _temperature('C')
         temperature_D = _temperature('D')
 
-    heater_output = measurement(units='%', label='Heater output', get='_read_heater_output')
+    controller = instrument(LakeShore340Driver)  # assigned in open()
 
-    setpoint = control(units='K', lo=0, epsilon=0.05, label='Setpoint', readback=True,
-                       settle_timeout=SETTLE_TIMEOUT_S, get='_read_setpoint', set='_write_setpoint',
-                       stop=lambda device: device._stop())
-    heater_range = control(values=list(HEATER_RANGES), label='Heater range',
-                           get='_read_heater_range', set='_write_heater_range')
+    heater_output = measurement(controller.output_1.output, units='%', label='Heater output')
+    setpoint = control(controller.output_1.setpoint, units='K', lo=0, epsilon=0.05, label='Setpoint',
+                       readback=True, settle_timeout=SETTLE_TIMEOUT_S, stop='_stop')
+    heater_range = control(controller.output_1.heater_range, label='Heater range')  # values: HEATER_RANGES
     control_input = control(setting='control_input', label='Control input')
-
-    controller: LakeShore340Driver
 
     def open(self, settings):
         self._settings = settings
@@ -219,26 +217,10 @@ class LakeShore340:
                                      labels=[f'input_{channel}' for channel in channels])
         return readings
 
-    def _read_heater_output(self):
-        return np.array([_number(self.controller.output_1.output, 'the heater output')])
-
-    def _read_setpoint(self) -> float:
-        # a number, not an array: PyMoDAQ's value box ignores an array, and would show 0 at connection
-        return _number(self.controller.output_1.setpoint, 'the setpoint')
-
-    def _write_setpoint(self, value):
-        self.controller.output_1.setpoint = float(value)
-
-    def _read_heater_range(self):
-        return np.array([self.controller.output_1.heater_range])
-
-    def _write_heater_range(self, value):
-        self.controller.output_1.heater_range = value
-
     def _stop(self) -> float:
         """Hold the present temperature: it becomes the setpoint."""
         temperature = float(self.read(['setpoint_readback']).get_data_from_name('setpoint_readback')[0])
-        self._write_setpoint(temperature)
+        self.controller.output_1.setpoint = temperature
         return temperature
 
 
