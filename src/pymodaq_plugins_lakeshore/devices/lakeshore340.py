@@ -20,7 +20,7 @@ from pymeasure.instruments.lakeshore.lakeshore_base import LakeShoreTemperatureC
     LakeShoreHeaterChannel
 from pymeasure.instruments.validators import strict_discrete_set
 
-from pymodaq.devices import control, instrument, measurement
+from pymodaq.devices import Device, control, instrument, measurement
 from pymodaq_data.data import DataRaw
 
 from pymodaq_plugins_lakeshore import config
@@ -134,7 +134,7 @@ def _temperature(channel: str):
     return measurement(label=f'Temperature {channel}')
 
 
-class LakeShore340:
+class LakeShore340(Device):
     """The inputs A to D, read in the ``output_units`` setting, and the heater loop 1.
 
     The setpoint settles on the temperature of the input the loop regulates on, ``control_input``.

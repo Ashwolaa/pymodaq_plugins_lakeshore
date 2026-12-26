@@ -16,7 +16,8 @@ if not available:
 import serial
 from qtpy import QtCore
 
-from pymodaq.control_modules.devices.capabilities import Capabilities, apply_write, check_device_class
+from pymodaq.control_modules.devices.capabilities import Capabilities, apply_write
+from pymodaq.control_modules.devices.declaration_check import check_device_class
 from pymodaq.control_modules.devices.data_device import scalar_of
 from pymodaq.control_modules.devices.device_thread import make_plugin_settings
 
