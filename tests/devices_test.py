@@ -289,8 +289,10 @@ def test_the_control_input_is_limited_to_A_and_B(device):
 
 def test_a_silent_instrument_does_not_open_and_frees_the_port(monkeypatch):
     monkeypatch.setattr(FakeSerial, 'identity', '')
+    device = LakeShore340()
     with pytest.raises(ConnectionError):
-        LakeShore340().open(make_plugin_settings(LakeShore340))
+        device.open(make_plugin_settings(LakeShore340))
+    device.close()  # as PyMoDAQ does when open() fails
     assert not FakeSerial.instances[0].is_open
 
 

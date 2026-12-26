@@ -175,12 +175,8 @@ class LakeShore340(Device):
     def open(self, settings):
         self._settings = settings
         self.controller = LakeShore340Driver(settings['com_port'])
-        try:
-            if not self.controller.ask('*IDN?'):
-                raise ConnectionError(f"No answer from a LakeShore 340 on {settings['com_port']}")
-        except Exception:
-            self.controller.close()  # PyMoDAQ does not call close() when open() fails
-            raise
+        if not self.controller.ask('*IDN?'):  # PyMoDAQ calls close() when open() fails
+            raise ConnectionError(f"No answer from a LakeShore 340 on {settings['com_port']}")
         # the instrument's own choice: set here, so that commit_settings does not write it back
         settings.child('control_input').setValue(self.controller.loop_input)
 
